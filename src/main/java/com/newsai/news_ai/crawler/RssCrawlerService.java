@@ -12,7 +12,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.util.HtmlUtils;
+import org.springframework.context.ApplicationEventPublisher;
 
+import com.newsai.news_ai.subscription.ArticlesCrawledEvent;
 import com.newsai.news_ai.article.Article;
 import com.newsai.news_ai.article.ArticleCrawlOutcome;
 import com.newsai.news_ai.article.ArticleCrawlStatus;
@@ -33,11 +35,12 @@ import com.newsai.news_ai.source.SourceRepository;
  * This extra HTTP call is skipped for already-existing articles to avoid
  * performance impact.
  */
+
 @Service
 public class RssCrawlerService {
 
     private static final Logger log = LoggerFactory.getLogger(RssCrawlerService.class);
-
+    private final ApplicationEventPublisher eventPublisher;
     private final SourceRepository sourceRepository;
     private final ArticleService articleService;
     private final CategoryRepository categoryRepository;
@@ -55,7 +58,8 @@ public class RssCrawlerService {
             FeedItemMapper feedItemMapper,
             CrawlerProperties properties,
             RssCategoryResolver rssCategoryResolver,
-            ArticlePageScraper articlePageScraper) {
+            ArticlePageScraper articlePageScraper,
+            ApplicationEventPublisher eventPublisher) {
         this.sourceRepository = sourceRepository;
         this.articleService = articleService;
         this.categoryRepository = categoryRepository;
@@ -64,6 +68,7 @@ public class RssCrawlerService {
         this.properties = properties;
         this.rssCategoryResolver = rssCategoryResolver;
         this.articlePageScraper = articlePageScraper;
+        this.eventPublisher = eventPublisher;
     }
 
     /** Backward-compat constructor (for tests that don't need scraper). */
@@ -77,7 +82,7 @@ public class RssCrawlerService {
             RssCategoryResolver rssCategoryResolver) {
         this(sourceRepository, articleService, categoryRepository,
              feedFetcher, feedItemMapper, properties,
-             rssCategoryResolver, new ArticlePageScraper());
+             rssCategoryResolver, new ArticlePageScraper(), null);
     }
 
     /**
@@ -176,6 +181,7 @@ public class RssCrawlerService {
         // ArticleService is the cross-run duplicate mechanism. This set stops
         // the same canonical URL from being written twice within one run.
         Set<String> seenCanonical = new HashSet<>();
+        List<Long> createdArticleIds = new ArrayList<>();
 
         for (RssFeedItem item : items) {
             String canonical = ArticleUrlNormalizer.normalize(item.url());
@@ -183,14 +189,23 @@ public class RssCrawlerService {
                 counters.unchanged++;
                 continue;
             }
-            upsertItem(item, source, counters, errors);
+            upsertItem(item, source, counters, errors, createdArticleIds);
+        }
+
+        if (!createdArticleIds.isEmpty() && eventPublisher != null) {
+            eventPublisher.publishEvent(new ArticlesCrawledEvent(List.copyOf(createdArticleIds)));
         }
 
         return new CrawlResult(source.getId(), sourceName, items.size(),
                 counters.created, counters.updated, counters.unchanged, counters.failed, errors);
     }
 
-    private void upsertItem(RssFeedItem item, Source source, Counters counters, List<String> errors) {
+    private void upsertItem(
+            RssFeedItem item,
+            Source source,
+            Counters counters,
+            List<String> errors,
+            List<Long> createdArticleIds) {
         try {
             Article article = toArticle(item, source);
             if (article == null) {
@@ -198,7 +213,7 @@ public class RssCrawlerService {
                 errors.add("Filtered out malformed article: " + item.url());
                 return;
             }
-            applyOutcome(articleService.upsertFromCrawl(article), counters);
+            applyOutcome(articleService.upsertFromCrawl(article), counters, createdArticleIds);
         } catch (DataIntegrityViolationException e) {
             try {
                 Article retryArticle = toArticle(item, source);
@@ -206,7 +221,7 @@ public class RssCrawlerService {
                     counters.failed++;
                     return;
                 }
-                applyOutcome(articleService.upsertFromCrawl(retryArticle), counters);
+                applyOutcome(articleService.upsertFromCrawl(retryArticle), counters, createdArticleIds);
             } catch (Exception e2) {
                 counters.failed++;
                 errors.add("Failed to save item '" + item.title() + "' (" + item.url() + "): "
@@ -219,9 +234,17 @@ public class RssCrawlerService {
         }
     }
 
-    private void applyOutcome(ArticleCrawlOutcome outcome, Counters counters) {
+    private void applyOutcome(
+            ArticleCrawlOutcome outcome,
+            Counters counters,
+            List<Long> createdArticleIds) {
         switch (outcome.status()) {
-            case CREATED -> counters.created++;
+            case CREATED -> {
+                counters.created++;
+                if (outcome.article() != null && outcome.article().getId() != null) {
+                    createdArticleIds.add(outcome.article().getId());
+                }
+            }
             case UPDATED -> counters.updated++;
             case UNCHANGED -> counters.unchanged++;
         }

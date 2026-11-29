@@ -6,6 +6,7 @@ import {
   searchArticles,
   type Category,
 } from "../api/articles";
+import { CategorySubscribeForm } from "../components/CategorySubscribeForm";
 import Navbar from "../components/Navbar";
 import { extractFirstImageUrl, stripHtmlToText } from "../lib/articleFormat";
 import type { ArticleSearchResponse } from "../types/articles";
@@ -109,6 +110,10 @@ export default function NewsPage({ onOpenArticle, onOpenChat }: NewsPageProps) {
     updateUrl({ categoryId, page: 0 });
   }
 
+  const followedCategory = selectedCategory
+    ? categories.find((category) => category.id === Number(selectedCategory))
+    : undefined;
+
   return (
     <main className="news-page">
       <header className="news-header">
@@ -141,6 +146,11 @@ export default function NewsPage({ onOpenArticle, onOpenChat }: NewsPageProps) {
           categories={categories}
           onSelectCategory={handleSelectCategory}
           selectedCategory={selectedCategory}
+        />
+
+        <CategorySubscribeForm
+          categoryId={followedCategory?.id ?? null}
+          categoryName={followedCategory?.name}
         />
 
         <div className="sub-filter-row">
