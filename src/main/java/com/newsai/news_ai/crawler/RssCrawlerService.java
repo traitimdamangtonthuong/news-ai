@@ -98,6 +98,48 @@ public class RssCrawlerService {
         return crawlSource(source);
     }
 
+    /**
+     * Cào bù nội dung HTML cho các bài viết đã có trong DB nhưng đang bị rỗng content.
+     */
+    public BackfillResult backfillMissingContent() {
+        List<Article> missing = articleService.findArticlesMissingContent();
+        int updated = 0;
+        int skipped = 0;
+        int failed = 0;
+
+        for (Article article : missing) {
+            try {
+                ArticleScrapeResult scrapeResult = articlePageScraper.scrape(article.getUrl());
+                String rawHtmlContent = scrapeResult.content();
+                if (rawHtmlContent == null || rawHtmlContent.isBlank()) {
+                    skipped++;
+                    continue;
+                }
+                if (articleService.updateScrapedContent(article.getId(), rawHtmlContent)) {
+                    updated++;
+                } else {
+                    skipped++;
+                }
+                Thread.sleep(150);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                failed++;
+                break;
+            } catch (Exception e) {
+                failed++;
+                log.warn("Backfill content failed for articleId={} url={}: {}",
+                        article.getId(), article.getUrl(), e.getMessage());
+            }
+        }
+
+        log.info("Backfill missing content finished: totalMissing={} updated={} skipped={} failed={}",
+                missing.size(), updated, skipped, failed);
+        return new BackfillResult(missing.size(), updated, skipped, failed);
+    }
+
+    public record BackfillResult(int totalMissing, int updated, int skipped, int failed) {
+    }
+
     private CrawlResult crawlSource(Source source) {
         String sourceName = source.getName();
 
@@ -152,16 +194,19 @@ public class RssCrawlerService {
         try {
             Article article = toArticle(item, source);
             if (article == null) {
-                counters.failed++; // Hoặc tính vào bộ đếm bỏ qua tùy ý bạn
+                counters.failed++;
                 errors.add("Filtered out malformed article: " + item.url());
                 return;
             }
             applyOutcome(articleService.upsertFromCrawl(article), counters);
         } catch (DataIntegrityViolationException e) {
-            // Concurrent create/backfill race: another process just wrote this
-            // canonical URL. Re-read it and process the item as existing.
             try {
-                applyOutcome(articleService.upsertFromCrawl(toArticle(item, source)), counters);
+                Article retryArticle = toArticle(item, source);
+                if (retryArticle == null) {
+                    counters.failed++;
+                    return;
+                }
+                applyOutcome(articleService.upsertFromCrawl(retryArticle), counters);
             } catch (Exception e2) {
                 counters.failed++;
                 errors.add("Failed to save item '" + item.title() + "' (" + item.url() + "): "
@@ -185,87 +230,103 @@ public class RssCrawlerService {
     private Article toArticle(RssFeedItem item, Source source) {
         Article article = new Article();
 
-        // --- Bước 1: Thử lấy category từ XML <category> tags (Nhân Dân, ...) ---
-        Category category = null;
-        if (item.categories() != null) {
-            for (String categoryName : item.categories()) {
-                category = categoryRepository
-                        .findByName(categoryName)
-                        .orElse(null);
-                if (category != null) {
-                    break;
-                }
-            }
-        }
-
-        // --- Bước 2: Fallback — đoán category từ slug RSS URL ---
-        if (category == null && source.getRssUrl() != null) {
+        String canonical = ArticleUrlNormalizer.normalize(item.url());
+        Article existing = articleService.findByCanonicalUrl(canonical).orElse(null);
+        boolean isNew = (existing == null);
+        boolean needsScrape = isNew
+                || (existing.getContent() == null || existing.getContent().isBlank());
+                
+        Category feedRootCategory = null;
+        if (source.getRssUrl() != null) {
             String resolvedCategoryName = rssCategoryResolver.resolveCategoryName(source.getRssUrl());
             if (resolvedCategoryName != null) {
-                category = categoryRepository
+                feedRootCategory = categoryRepository
                         .findByName(resolvedCategoryName)
                         .orElseGet(() -> categoryRepository.save(new Category(null, resolvedCategoryName)));
             }
         }
 
-        // --- Bước 3: Scrape breadcrumb từ trang bài viết để lấy subcategory ---
-        // Chỉ gọi khi article là MỚI (chưa có trong DB).
-        // Kiểm tra bằng canonical URL trước khi gọi Jsoup.
-        String canonical = ArticleUrlNormalizer.normalize(item.url());
-        boolean isNew = !articleService.existsByCanonicalUrl(canonical);
-        
-        // Mặc định lấy tóm tắt từ RSS nếu chưa có nội dung chi tiết
-        String fullContent = item.content(); 
+        Category resolvedCategory = null;
+        String fullContent = item.content();
 
-        if (isNew) {
+        if (needsScrape) {
             ArticleScrapeResult scrapeResult = articlePageScraper.scrape(item.url());
             String rawHtmlContent = scrapeResult.content();
-            
+
             if (rawHtmlContent == null || rawHtmlContent.isBlank()) {
-                log.warn("Bỏ qua bài viết do không cào được nội dung HTML: {}", item.url());
-                return null;
-            }
+                log.warn("Không cào được nội dung HTML, fallback về dữ liệu RSS: {}", item.url());
+            } else {
+                org.jsoup.nodes.Document doc = org.jsoup.Jsoup.parse(rawHtmlContent);
+                int paragraphCount = doc.select("p").size();
+                int interviewQuestionsCount = doc.select("p > i").size();
 
-            org.jsoup.nodes.Document doc = org.jsoup.Jsoup.parse(rawHtmlContent);
-            int paragraphCount = doc.select("p").size();
-            
-            // Đếm số lượng câu hỏi phỏng vấn (dấu gạch ngang in nghiêng)
-            int interviewQuestionsCount = doc.select("p > i").size();
+                if (isNew && (paragraphCount < 2 || interviewQuestionsCount >= 4)) {
+                    log.warn("Đã chặn bài viết dị hợm/phỏng vấn ({} thẻ <p>, {} câu hỏi Q&A): {}",
+                            paragraphCount, interviewQuestionsCount, item.url());
+                    return null;
+                }
 
-            // CHẶN: Bài quá ít chữ (< 3 đoạn) HOẶC là bài phỏng vấn (có từ 4 câu hỏi Q&A trở lên)
-            if (paragraphCount < 3 || interviewQuestionsCount >= 4) {
-                log.warn("Đã chặn bài viết dị hợm/phỏng vấn ({} thẻ <p>, {} câu hỏi Q&A): {}", 
-                        paragraphCount, interviewQuestionsCount, item.url());
-                return null; // Từ chối lưu vào Database
-            }
+                BreadcrumbResult breadcrumb = scrapeResult.breadcrumb();
+                if (breadcrumb.hasData()) {
+                    List<BreadcrumbResult.BreadcrumbNode> chain = breadcrumb.chain();
+                    Category currentParent = null;
 
-            BreadcrumbResult breadcrumb = scrapeResult.breadcrumb();
+                    // Kiểm tra nút đầu tiên của breadcrumb (ví dụ: "Tư vấn")
+                    if (feedRootCategory != null && !chain.isEmpty()) {
+                        String firstCrumbName = chain.get(0).name();
+                        boolean matchesFeedRoot = firstCrumbName != null
+                                && firstCrumbName.equalsIgnoreCase(feedRootCategory.getName());
 
-            // Xử lý gán danh mục (Category) từ breadcrumb
-            if (breadcrumb.hasData()) {
-                Category currentParent = category;
-                for (BreadcrumbResult.BreadcrumbNode node : breadcrumb.chain()) {
-                    Category cat = findOrCreateCategory(node.name(), node.slug(), currentParent);
-                    if (cat != null) {
-                        currentParent = cat;
+                        // Tránh lồng nhầm nếu bài viết được đăng chéo từ một chuyên mục gốc khác đã có sẵn (vd: "Sức khỏe")
+                        boolean isExistingRootCategory = firstCrumbName != null
+                                && categoryRepository.findByName(firstCrumbName)
+                                        .map(c -> c.getParent() == null)
+                                        .orElse(false);
+
+                        // Nếu breadcrumb không khớp feed gốc và chưa phải chuyên mục gốc -> neo vào feedRootCategory ("Đời sống")
+                        if (!matchesFeedRoot && !isExistingRootCategory) {
+                            currentParent = feedRootCategory;
+                        }
+                    }
+
+                    for (BreadcrumbResult.BreadcrumbNode node : chain) {
+                        Category cat = findOrCreateCategory(node.name(), node.slug(), currentParent);
+                        if (cat != null) {
+                            currentParent = cat;
+                        }
+                    }
+                    if (currentParent != null) {
+                        resolvedCategory = currentParent;
                     }
                 }
-                if (currentParent != null) {
-                    category = currentParent;
+
+                fullContent = rawHtmlContent;
+            }
+        }
+
+        // Fallback 1: Thử lấy category từ XML <category> tags nếu chưa có từ breadcrumb
+        if (resolvedCategory == null && item.categories() != null) {
+            for (String categoryName : item.categories()) {
+                resolvedCategory = categoryRepository.findByName(categoryName).orElse(null);
+                if (resolvedCategory != null) {
+                    break;
                 }
             }
-
-            fullContent = rawHtmlContent;
         }
-        
-        String cleanTitle = HtmlUtils.htmlUnescape(item.title());
-        String cleanDescription = HtmlUtils.htmlUnescape(item.description());
+
+        // Fallback 2: Dùng chuyên mục gốc của RSS URL nếu không bóc tách được breadcrumb
+        if (resolvedCategory == null) {
+            resolvedCategory = feedRootCategory;
+        }
+
+        String cleanTitle = item.title() == null ? null : HtmlUtils.htmlUnescape(item.title());
+        String cleanDescription = item.description() == null ? null : HtmlUtils.htmlUnescape(item.description());
 
         article.setTitle(cleanTitle);
         article.setDescription(cleanDescription);
-        article.setContent(fullContent); // <--- Đã được lấp đầy bằng nội dung chi tiết
+        article.setContent(fullContent);
         article.setSource(source);
-        article.setCategory(category); 
+        article.setCategory(resolvedCategory);
         article.setUrl(item.url());
         article.setCanonicalUrl(canonical);
         article.setImageUrl(item.imageUrl());
@@ -280,31 +341,36 @@ public class RssCrawlerService {
     private Category findOrCreateCategory(String name, String slug, Category parent) {
         if (name == null || name.isBlank()) return null;
 
-        // Tìm theo parent context
+        // 1. Tìm đúng cặp (name, parent)
         if (parent != null) {
-            return categoryRepository.findByNameAndParent(name, parent)
-                    .orElseGet(() -> {
-                        Category sub = new Category(null, name, slug, parent);
-                        try {
-                            return categoryRepository.save(sub);
-                        } catch (DataIntegrityViolationException e) {
-                            // Race condition: another thread just created it
-                            return categoryRepository.findByNameAndParent(name, parent)
-                                    .orElseGet(() -> categoryRepository.findByName(name).orElse(null));
-                        }
-                    });
+            var exactMatch = categoryRepository.findByNameAndParent(name, parent);
+            if (exactMatch.isPresent()) {
+                return exactMatch.get();
+            }
         }
 
-        // Top-level category
-        return categoryRepository.findByName(name)
-                .orElseGet(() -> {
-                    Category cat = new Category(null, name, slug, null);
-                    try {
-                        return categoryRepository.save(cat);
-                    } catch (DataIntegrityViolationException e) {
-                        return categoryRepository.findByName(name).orElse(null);
-                    }
-                });
+        // 2. Kiểm tra xem tên chuyên mục đã tồn tại trong DB chưa (do UNIQUE constraint trên name)
+        var existingByName = categoryRepository.findByName(name);
+        if (existingByName.isPresent()) {
+            Category existing = existingByName.get();
+            // Nếu bản ghi cũ chưa có parent và hiện tại tìm được parent hợp lệ (tránh tự trỏ vào chính mình)
+            if (parent != null && existing.getParent() == null && !existing.getId().equals(parent.getId())) {
+                existing.setParent(parent);
+                if ((existing.getSlug() == null || existing.getSlug().isBlank()) && slug != null) {
+                    existing.setSlug(slug);
+                }
+                return categoryRepository.save(existing);
+            }
+            return existing;
+        }
+
+        // 3. Chưa tồn tại -> tạo mới
+        Category newCat = new Category(null, name, slug, parent);
+        try {
+            return categoryRepository.save(newCat);
+        } catch (DataIntegrityViolationException e) {
+            return categoryRepository.findByName(name).orElse(null);
+        }
     }
 
     /** Per-item outcome counters for one crawled source. */

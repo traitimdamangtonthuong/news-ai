@@ -56,17 +56,23 @@ public class ArticlePageScraper {
      * Mỗi phần tử là một selector trả về danh sách các link a.
      */
     private static final List<String> CONTENT_SELECTORS = List.of(
-            "article.fck_detail:has(p)", 
-            ".detail-content:has(p)"
+            "article.fck_detail:has(p)",      // VnExpress
+            ".detail-content:has(p)",         // Thanh Niên
+            ".detail-content-body:has(p)",    // Nhân Dân
+            ".article__body:has(p)",
+            ".cms-body:has(p)"
     );
 
     private static final List<String> BREADCRUMB_SELECTORS = List.of(
-            "ul.breadcrumb li a",   // VnExpress standard
-            "ol.breadcrumb li a",   // Thanh Niên
-            ".breadcrumb li a",     // generic
-            ".path-nav a",          // Thanh Niên alternative
-            ".bread-crumb a",       // một số site khác
-            "nav[aria-label=breadcrumb] a"
+            "ul.breadcrumb",                  // VnExpress standard
+            "ol.breadcrumb",                  // Thanh Niên cũ
+            "ul.breadcrumbs",                 // Thanh Niên / báo mới
+            ".breadcrumbs",                   // generic số nhiều
+            ".breadcrumb",                    // Nhân Dân / generic
+            ".detail-cate",                   // chuyên mục đầu bài
+            ".path-nav",
+            ".bread-crumb",
+            "nav[aria-label=breadcrumb]"
     );
 
     /** Các phần tử rác cần xóa khỏi nội dung bài viết. */
@@ -150,8 +156,12 @@ public class ArticlePageScraper {
                 if (img != null) picture.replaceWith(img.clone()); else picture.remove();
             }
             for (Element img : contentEl.select("img")) {
-                String realSrc = img.attr("data-src");
-                if (!realSrc.isBlank()) img.attr("src", realSrc);
+                String realSrc = !img.attr("data-src").isBlank() ? img.attr("data-src")
+                        : !img.attr("data-original").isBlank() ? img.attr("data-original")
+                        : img.attr("data-lazy-src");
+                if (!realSrc.isBlank()) {
+                    img.attr("src", realSrc);
+                }
             }
 
             // 4. Khử trùng lặp nội dung (Loại bỏ các đoạn <p> hoặc khối bị lặp đôi do layout mobile/desktop)
@@ -201,14 +211,16 @@ public class ArticlePageScraper {
      * Tách thành method riêng để dễ test với HTML tĩnh (không cần network).
      */
     BreadcrumbResult extractBreadcrumb(Document doc, String articleUrl) {
-        // --- Thử CSS selectors theo thứ tự ưu tiên ---
-        for (String selector : BREADCRUMB_SELECTORS) {
-            Elements links = doc.select(selector);
-            BreadcrumbResult result = parseBreadcrumbLinks(links);
-            if (result.hasData()) {
-                log.debug("Breadcrumb found via selector '{}' for [{}] with {} levels",
-                        selector, articleUrl, result.chain().size());
-                return result;
+        // Chỉ lấy container breadcrumb ĐẦU TIÊN trên trang để tránh lặp đôi bản mobile/desktop
+        for (String containerSelector : BREADCRUMB_SELECTORS) {
+            Element container = doc.selectFirst(containerSelector);
+            if (container != null) {
+                BreadcrumbResult result = parseBreadcrumbLinks(container.select("a"));
+                if (result.hasData()) {
+                    log.debug("Breadcrumb found via '{}' for [{}] with {} levels",
+                            containerSelector, articleUrl, result.chain().size());
+                    return result;
+                }
             }
         }
 
@@ -219,13 +231,8 @@ public class ArticlePageScraper {
             return new BreadcrumbResult(List.of(new BreadcrumbResult.BreadcrumbNode(metaSection, slug)));
         }
 
-        // --- Fallback cuối: thử đọc slug từ URL path ---
-        BreadcrumbResult urlResult = extractFromUrl(articleUrl);
-        if (urlResult.hasData()) {
-            return urlResult;
-        }
-
-        return BreadcrumbResult.EMPTY;
+        // Fallback: lấy slug đầu tiên từ URL path (name = null để RssCrawlerService fallback tên tiếng Việt từ RSS)
+        return extractFromUrl(articleUrl);
     }
 
     /**
@@ -238,22 +245,30 @@ public class ArticlePageScraper {
             return BreadcrumbResult.EMPTY;
         }
 
-        // Lọc bỏ "Trang chủ", "Home", link trống và map thẳng thành BreadcrumbNode
-        List<BreadcrumbResult.BreadcrumbNode> chain = links.stream()
-                .filter(el -> {
-                    String text = el.text().trim();
-                    String href = el.attr("href").trim();
-                    return !text.isBlank()
-                            && !text.equalsIgnoreCase("Trang chủ")
-                            && !text.equalsIgnoreCase("Home")
-                            && !href.equals("/")
-                            && !href.isBlank();
-                })
-                .map(el -> new BreadcrumbResult.BreadcrumbNode(
-                        el.text().trim(), 
-                        slugFromHref(el.attr("href"))
-                ))
-                .toList();
+        List<BreadcrumbResult.BreadcrumbNode> chain = new java.util.ArrayList<>();
+        Set<String> seenNames = new java.util.HashSet<>();
+
+        for (Element el : links) {
+            String text = el.text().trim();
+            String href = el.attr("href").trim();
+            String pathOnly = href.split("\\?")[0].toLowerCase(java.util.Locale.ROOT);
+
+            // Bỏ qua Trang chủ, link rỗng, link neo (#) và link trỏ thẳng tới file bài viết (.html/.htm)
+            if (text.isBlank()
+                    || text.equalsIgnoreCase("Trang chủ")
+                    || text.equalsIgnoreCase("Home")
+                    || href.isBlank()
+                    || href.equals("/")
+                    || href.startsWith("#")
+                    || pathOnly.endsWith(".html")
+                    || pathOnly.endsWith(".htm")) {
+                continue;
+            }
+
+            if (seenNames.add(text.toLowerCase(java.util.Locale.ROOT))) {
+                chain.add(new BreadcrumbResult.BreadcrumbNode(text, slugFromHref(href)));
+            }
+        }
 
         return chain.isEmpty() ? BreadcrumbResult.EMPTY : new BreadcrumbResult(chain);
     }
@@ -306,8 +321,14 @@ public class ArticlePageScraper {
      */
     static String slugFromText(String text) {
         if (text == null) return null;
-        return text.toLowerCase()
+        String normalized = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{InCombiningDiacriticalMarks}+", "")
+                .replace('đ', 'd')
+                .replace('Đ', 'D');
+        return normalized.toLowerCase(java.util.Locale.ROOT)
+                .trim()
                 .replaceAll("\\s+", "-")
-                .replaceAll("[^a-z0-9\\-]", "");
+                .replaceAll("[^a-z0-9\\-]", "")
+                .replaceAll("-{2,}", "-");
     }
 }
