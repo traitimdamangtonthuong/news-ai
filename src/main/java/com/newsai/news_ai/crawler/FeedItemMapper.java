@@ -9,7 +9,11 @@ import java.util.Date;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.Locale;
 
+import org.jdom2.Element;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
 import org.springframework.stereotype.Component;
 
 import com.newsai.news_ai.source.Source;
@@ -31,7 +35,7 @@ import com.rometools.rome.io.XmlReader;
 public class FeedItemMapper {
 
     private static final List<String> IMAGE_EXTENSIONS =
-            List.of(".jpg", ".jpeg", ".png", ".gif", ".webp");
+            List.of("jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "svg");
 
     private static final Pattern HEX_ENTITY = Pattern.compile("&#x([0-9a-fA-F]+);");
     private static final Pattern DEC_ENTITY = Pattern.compile("&#(\\d+);");
@@ -69,13 +73,15 @@ public class FeedItemMapper {
                 continue;
             }
 
-            String description = entry.getDescription() == null
+            String rawDescription = entry.getDescription() == null
                     ? null
-                    : stripHtml(entry.getDescription().getValue());
+                    : entry.getDescription().getValue();
+
+            String description = stripHtml(rawDescription);
 
             String content = extractContent(entry);
 
-            String imageUrl = resolve(extractImageUrl(entry), origin);
+            String imageUrl = resolve(extractImageUrl(entry, rawDescription), origin);
 
             LocalDateTime publishedAt = toLocalDateTime(entry.getPublishedDate() != null
                     ? entry.getPublishedDate()
@@ -216,7 +222,73 @@ public class FeedItemMapper {
     }
 
     /** First image-looking enclosure (Media RSS / RSS {@code <enclosure>}). */
-    private String extractImageUrl(SyndEntry entry) {
+    private String extractImageUrl(SyndEntry entry, String rawDescription) {
+        String fromDescription = extractFirstImageFromHtml(rawDescription);
+        if (fromDescription != null) {
+            return fromDescription;
+        }
+
+        String fromMarkup = extractFromForeignMarkup(entry);
+        if (fromMarkup != null) {
+            return fromMarkup;
+        }
+
+        return extractFromEnclosures(entry);
+    }
+
+    private String extractFirstImageFromHtml(String rawHtml) {
+        if (rawHtml == null || rawHtml.isBlank()) {
+            return null;
+        }
+        Document doc = Jsoup.parseBodyFragment(rawHtml);
+        for (org.jsoup.nodes.Element img : doc.select("img")) {
+            if ("1".equals(img.attr("width")) && "1".equals(img.attr("height"))) {
+                continue;
+            }
+            String src = img.attr("src").trim();
+            if (src.isEmpty()) {
+                src = img.attr("data-src").trim();
+            }
+            if (!src.isEmpty()) {
+                return src;
+            }
+        }
+        return null;
+    }
+
+    private String extractFromForeignMarkup(SyndEntry entry) {
+        List<Element> foreignMarkup = entry.getForeignMarkup();
+        if (foreignMarkup == null || foreignMarkup.isEmpty()) {
+            return null;
+        }
+        for (Element el : foreignMarkup) {
+            String tagName = el.getName() == null ? "" : el.getName().toLowerCase(Locale.ROOT);
+            if (!tagName.equals("thumb")
+                    && !tagName.equals("thumbnail")
+                    && !tagName.equals("image")
+                    && !tagName.equals("content")) {
+                continue;
+            }
+
+            String candidate = el.getAttributeValue("url");
+            if (candidate == null || candidate.isBlank()) {
+                candidate = el.getAttributeValue("src");
+            }
+            if (candidate == null || candidate.isBlank()) {
+                candidate = el.getTextTrim();
+            }
+            if ((candidate == null || candidate.isBlank()) && el.getChild("url", el.getNamespace()) != null) {
+                candidate = el.getChildTextTrim("url", el.getNamespace());
+            }
+
+            if (candidate != null && !candidate.isBlank()) {
+                return candidate.trim();
+            }
+        }
+        return null;
+    }
+
+    private String extractFromEnclosures(SyndEntry entry) {
         List<SyndEnclosure> enclosures = entry.getEnclosures();
         if (enclosures == null) {
             return null;
@@ -227,15 +299,23 @@ public class FeedItemMapper {
             if (url == null || url.isBlank()) {
                 continue;
             }
-            if (type != null && type.startsWith("image/")) {
-                return url;
+            if (type != null && type.toLowerCase(Locale.ROOT).startsWith("image/")) {
+                return url.trim();
             }
-            String lower = url.toLowerCase();
-            if (type == null && IMAGE_EXTENSIONS.stream().anyMatch(lower::endsWith)) {
-                return url;
+            if (type == null && hasImageExtension(url)) {
+                return url.trim();
             }
         }
         return null;
+    }
+
+    private boolean hasImageExtension(String url) {
+        String path = url.split("[?#]")[0].toLowerCase(Locale.ROOT);
+        int lastDot = path.lastIndexOf('.');
+        if (lastDot < 0 || lastDot == path.length() - 1) {
+            return false;
+        }
+        return IMAGE_EXTENSIONS.contains(path.substring(lastDot + 1));
     }
 
     /** Feed timestamps are normalized to UTC wall-clock time. */

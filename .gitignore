@@ -4,6 +4,7 @@ node_modules/
 .pnp.js
 
 # Thư mục build sản phẩm (Bắt buộc)
+src/test/
 target/
 /dist
 /build
