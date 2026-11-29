@@ -130,6 +130,103 @@ h1 {
   background: #1d4ed8;
 }
 
+/* Telegram category subscription */
+.telegram-subscribe {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  margin: 14px 0 20px;
+  padding: 15px 18px;
+  border: 1px solid #bae6fd;
+  border-radius: 12px;
+  background: linear-gradient(100deg, #f0f9ff, #ffffff);
+}
+
+.telegram-subscribe-icon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 50%;
+  background: #229ed9;
+  color: #ffffff;
+}
+
+.telegram-subscribe-icon svg {
+  width: 21px;
+  height: 21px;
+  fill: currentColor;
+}
+
+.telegram-subscribe-content h2 {
+  margin: 0 0 3px;
+  color: #0f172a;
+  font-size: 15px;
+}
+
+.telegram-subscribe-content p {
+  margin: 0;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.telegram-subscribe-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 13px;
+  border-radius: 8px;
+  background: #229ed9;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+.telegram-subscribe-button:hover {
+  background: #1d8cc2;
+  transform: translateY(-1px);
+}
+
+.telegram-subscribe-status {
+  grid-column: 2 / -1;
+  margin: -4px 0 0;
+  color: #0369a1;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* Gmail category subscription */
+.email-subscribe {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  margin: 14px 0;
+  padding: 15px 18px;
+  border: 1px solid #bfdbfe;
+  border-radius: 12px;
+  background: linear-gradient(100deg, #eff6ff, #ffffff);
+}
+.email-subscribe-icon { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 50%; background: #2563eb; color: #ffffff; }
+.email-subscribe-icon svg { width: 21px; height: 21px; fill: currentColor; }
+.email-subscribe-content h2 { margin: 0 0 3px; color: #0f172a; font-size: 15px; }
+.email-subscribe-content p { margin: 0; color: #475569; font-size: 13px; line-height: 1.45; }
+.email-subscribe-form { display: flex; grid-column: 2; gap: 8px; width: min(100%, 520px); }
+.email-subscribe-form input { min-width: 0; flex: 1; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #ffffff; color: #0f172a; font-size: 13px; }
+.email-subscribe-form input:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
+.email-subscribe-form button { padding: 9px 13px; border: 0; border-radius: 8px; background: #2563eb; color: #ffffff; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; transition: background-color .2s ease, transform .2s ease; }
+.email-subscribe-form button:hover:not(:disabled) { background: #1d4ed8; transform: translateY(-1px); }
+.email-subscribe-form button:disabled { cursor: not-allowed; opacity: .55; }
+.email-subscribe-consent { display: flex; grid-column: 2; align-items: flex-start; gap: 8px; color: #475569; font-size: 12px; line-height: 1.45; cursor: pointer; }
+.email-subscribe-consent input { margin: 3px 0 0; accent-color: #2563eb; }
+.email-subscribe-status { grid-column: 2; margin: -4px 0 0; color: #15803d; font-size: 12px; font-weight: 600; line-height: 1.45; }
+.email-subscribe-status.is-error { color: #dc2626; }
+
 /* =========================================
    NAVIGATION BAR & DROPDOWN SUBCATEGORIES
 ========================================= */
@@ -552,6 +649,26 @@ h1 {
 
   .open-chat-button {
     align-self: flex-start;
+  }
+
+  .telegram-subscribe {
+    grid-template-columns: auto 1fr;
+  }
+
+  .telegram-subscribe-button {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .telegram-subscribe-status {
+    grid-column: 1 / -1;
+    margin-top: -4px;
+  }
+
+  .email-subscribe-form,
+  .email-subscribe-consent,
+  .email-subscribe-status {
+    grid-column: 1 / -1;
   }
 
   .sub-filter-row {

@@ -69,7 +69,7 @@ ai-chatbot/                     # module Maven riêng, KHÔNG nằm trong news-a
 
    > Nếu máy bạn đã cài Maven riêng (lệnh `mvn` chạy được), dùng `mvn package`
    > cũng được — hai cách tương đương.
-
+   >
 3. Mặc định chatbot mở **giao diện web chat** — mở trình duyệt vào:
 
    ```text
@@ -88,16 +88,17 @@ ai-chatbot/                     # module Maven riêng, KHÔNG nằm trong news-a
    > Lần đầu chạy, Windows Defender Firewall có thể hỏi cho phép Java nhận
    > kết nối mạng — chọn **Allow access** (chỉ áp dụng cho mạng nội bộ
    > máy bạn, không mở ra internet).
+   >
 
 ## Cấu hình (biến môi trường, không hard-code)
 
-| Biến             | Ý nghĩa                                             | Mặc định                |
-| ---------------- | ---------------------------------------------------- | ------------------------ |
-| `NEWS_AI_BASE_URL` | Base URL của backend                                | `http://localhost:8080` |
-| `NEWS_AI_TOP_K`    | Số bài báo tối đa lấy làm ngữ cảnh mỗi câu hỏi       | `5`                      |
-| `CHATBOT_PORT`     | Cổng chạy giao diện web chat                        | `8081`                   |
-| `LLM_API_KEY`      | (Tuỳ chọn) API key cho LLM thật, nếu đã tích hợp     | không đặt                |
-| `LLM_MODEL`        | (Tuỳ chọn) tên model Gemini                          | `gemini-3.8-flash`       |
+| Biến                | Ý nghĩa                                                  | Mặc định               |
+| -------------------- | ---------------------------------------------------------- | ------------------------- |
+| `NEWS_AI_BASE_URL` | Base URL của backend                                      | `http://localhost:8080` |
+| `NEWS_AI_TOP_K`    | Số bài báo tối đa lấy làm ngữ cảnh mỗi câu hỏi | `5`                     |
+| `CHATBOT_PORT`     | Cổng chạy giao diện web chat                            | `8081`                  |
+| `LLM_API_KEY`      | (Tuỳ chọn) API key cho LLM thật, nếu đã tích hợp   | không đặt              |
+| `LLM_MODEL`        | (Tuỳ chọn) tên model Gemini                             | `gemini-3.8-flash`      |
 
 Ví dụ (PowerShell):
 
@@ -158,13 +159,13 @@ còn trích nguyên câu):
    $env:LLM_API_KEY="AIzaSy...key_cua_ban"
    java -jar target\ai-chatbot-0.1.0.jar
    ```
-
 3. Vậy là xong — không cần sửa code. `Main.java` đã tự chọn
    `LlmArticleSummarizer` (gọi Gemini `gemini-2.5-flash` qua REST API) khi
    thấy có key, và tự động rơi về bản extractive nếu Gemini lỗi/hết quota/mất
    mạng (xem log cảnh báo màu đỏ trong terminal khi việc đó xảy ra).
 
 **Lưu ý:**
+
 - `$env:LLM_API_KEY` chỉ có hiệu lực trong cửa sổ PowerShell đang mở — đóng
   cửa sổ là phải set lại.
 - Không commit API key vào Git. Nếu lỡ dán key vào file rồi commit, thu hồi

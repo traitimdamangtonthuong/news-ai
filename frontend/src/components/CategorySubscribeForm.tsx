@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from "react";
 import { subscribeToCategory } from "../api/subscriptions";
 
 interface CategorySubscribeFormProps {
@@ -10,14 +10,14 @@ export function CategorySubscribeForm({
   categoryId,
   categoryName,
 }: CategorySubscribeFormProps) {
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState("");
   const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
-
-  useEffect(() => {
-    setFeedback(null);
-  }, [categoryId]);
+  const [feedback, setFeedback] = useState<{
+    categoryId: number;
+    text: string;
+    isError: boolean;
+  } | null>(null);
 
   if (!categoryId) {
     return null;
@@ -38,17 +38,19 @@ export function CategorySubscribeForm({
       });
 
       setFeedback({
+        categoryId,
         text: message,
         isError: false,
       });
-      setEmail('');
+      setEmail("");
       setConsent(false);
     } catch (error) {
       setFeedback({
+        categoryId,
         text:
           error instanceof Error
             ? error.message
-            : 'Không thể kết nối tới máy chủ News AI.',
+            : "Không thể kết nối tới máy chủ News AI.",
         isError: true,
       });
     } finally {
@@ -57,69 +59,38 @@ export function CategorySubscribeForm({
   };
 
   return (
-    <section
-      aria-label="Đăng ký nhận tin theo chuyên mục"
-      style={{
-        padding: '14px 18px',
-        marginBottom: '20px',
-        borderRadius: '10px',
-        backgroundColor: '#f8fafc',
-        border: '1px solid #e2e8f0',
-      }}
-    >
-      <div style={{ fontSize: '15px', fontWeight: 600, color: '#0f172a', marginBottom: '10px' }}>
-        Nhận tin mới thuộc chuyên mục {categoryName || 'này'}
+    <section className="email-subscribe" aria-label="Đăng ký nhận tin theo chuyên mục">
+      <div className="email-subscribe-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Zm0 4-8 5-8-5V6l8 5 8-5v2Z" />
+        </svg>
       </div>
-
-      <form
-        onSubmit={handleSubmit}
-        style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}
-      >
+      <div className="email-subscribe-content">
+        <h2>Nhận tin mới qua Gmail</h2>
+        <p>
+          Theo dõi <strong>{categoryName ?? "chuyên mục này"}</strong> và nhận email khi có bài
+          viết mới.
+        </p>
+      </div>
+      <form className="email-subscribe-form" onSubmit={handleSubmit}>
         <input
+          aria-label="Địa chỉ Gmail"
           type="email"
           required
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           placeholder="Nhập địa chỉ Gmail của bạn..."
           disabled={submitting}
-          style={{
-            flex: '1 1 240px',
-            maxWidth: '340px',
-            padding: '8px 12px',
-            borderRadius: '6px',
-            border: '1px solid #cbd5e1',
-            fontSize: '14px',
-          }}
         />
         <button
           type="submit"
           disabled={submitting || !consent}
-          style={{
-            padding: '8px 16px',
-            borderRadius: '6px',
-            border: 'none',
-            backgroundColor: submitting || !consent ? '#94a3b8' : '#2563eb',
-            color: '#ffffff',
-            fontSize: '14px',
-            fontWeight: 600,
-            cursor: submitting || !consent ? 'not-allowed' : 'pointer',
-          }}
         >
           {submitting ? 'Đang gửi...' : 'Đăng ký'}
         </button>
       </form>
 
-      <label
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          marginTop: '10px',
-          fontSize: '13px',
-          color: '#475569',
-          cursor: 'pointer',
-        }}
-      >
+      <label className="email-subscribe-consent">
         <input
           type="checkbox"
           checked={consent}
@@ -129,17 +100,8 @@ export function CategorySubscribeForm({
         <span>Tôi đồng ý nhận email khi News AI có bài viết mới trong chuyên mục này.</span>
       </label>
 
-      {feedback && (
-        <p
-          role="status"
-          style={{
-            marginTop: '10px',
-            marginBottom: 0,
-            fontSize: '13px',
-            fontWeight: 500,
-            color: feedback.isError ? '#dc2626' : '#16a34a',
-          }}
-        >
+      {feedback?.categoryId === categoryId && (
+        <p className={feedback.isError ? "email-subscribe-status is-error" : "email-subscribe-status"} role="status">
           {feedback.text}
         </p>
       )}

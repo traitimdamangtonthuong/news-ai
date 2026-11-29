@@ -10,6 +10,7 @@ import { CategorySubscribeForm } from "../components/CategorySubscribeForm";
 import Navbar from "../components/Navbar";
 import { extractFirstImageUrl, stripHtmlToText } from "../lib/articleFormat";
 import type { ArticleSearchResponse } from "../types/articles";
+import { TelegramSubscribeButton } from "../components/TelegramSubscribeButton";
 
 const PAGE_SIZE = 12;
 
@@ -149,6 +150,11 @@ export default function NewsPage({ onOpenArticle, onOpenChat }: NewsPageProps) {
         />
 
         <CategorySubscribeForm
+          categoryId={followedCategory?.id ?? null}
+          categoryName={followedCategory?.name}
+        />
+
+        <TelegramSubscribeButton
           categoryId={followedCategory?.id ?? null}
           categoryName={followedCategory?.name}
         />

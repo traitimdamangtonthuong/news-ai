@@ -14,7 +14,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.util.HtmlUtils;
 import org.springframework.context.ApplicationEventPublisher;
 
-import com.newsai.news_ai.subscription.ArticlesCrawledEvent;
 import com.newsai.news_ai.article.Article;
 import com.newsai.news_ai.article.ArticleCrawlOutcome;
 import com.newsai.news_ai.article.ArticleCrawlStatus;

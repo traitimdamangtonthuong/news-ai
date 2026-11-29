@@ -1,5 +1,5 @@
 package com.newsai.news_ai.subscription;
-
+import com.newsai.news_ai.crawler.ArticlesCrawledEvent;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
