@@ -1,20 +1,18 @@
 package com.newsai.news_ai.article;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-import java.util.Objects;
-import java.util.Queue;
-
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Queue;
+import java.util.Set;
 
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
@@ -49,7 +47,7 @@ public class ArticleService {
 
     public List<Article> getAllArticles() {
         return articleRepository.findAll();
-    };
+    }
 
     public Article getArticleById(Long id) {
         return articleRepository.findById(id)
@@ -132,7 +130,7 @@ public class ArticleService {
             return new ArticleCrawlOutcome(ArticleCrawlStatus.CREATED, saved);
         }
 
-        // Existing article â€” determine what changed
+        // Existing article — determine what changed
         boolean changed = false;
 
         if (!Objects.equals(existing.getTitle(), candidate.getTitle())) {
@@ -143,9 +141,19 @@ public class ArticleService {
             existing.setDescription(candidate.getDescription());
             changed = true;
         }
-        if (!Objects.equals(existing.getContent(), candidate.getContent())) {
-            existing.setContent(candidate.getContent());
-            changed = true;
+        // Content: never overwrite existing content with null/blank, and never let
+        // a plain-text RSS teaser overwrite already-scraped HTML content.
+        String newContent = candidate.getContent();
+        String oldContent = existing.getContent();
+        if (newContent != null && !newContent.isBlank()
+                && !Objects.equals(oldContent, newContent)) {
+            boolean oldIsBlank = (oldContent == null || oldContent.isBlank());
+            boolean oldLooksLikeHtml = !oldIsBlank && oldContent.contains("<p");
+            boolean newLooksLikeHtml = newContent.contains("<p");
+            if (oldIsBlank || !oldLooksLikeHtml || newLooksLikeHtml) {
+                existing.setContent(newContent);
+                changed = true;
+            }
         }
         if (!Objects.equals(existing.getImageUrl(), candidate.getImageUrl())) {
             existing.setImageUrl(candidate.getImageUrl());
@@ -160,10 +168,15 @@ public class ArticleService {
         if (candidate.getCategory() != null) {
             if (existing.getCategorySource() == null
                     || existing.getCategorySource() == CategorySource.CRAWLER) {
-                if (!Objects.equals(existing.getCategory(), candidate.getCategory())) {
-                    existing.setCategory(candidate.getCategory());
-                    existing.setCategorySource(CategorySource.CRAWLER);
-                    changed = true;
+                Long existingCategoryId = existing.getCategory() != null ? existing.getCategory().getId() : null;
+                Long candidateCategoryId = candidate.getCategory().getId();
+                if (!Objects.equals(existingCategoryId, candidateCategoryId)) {
+                    Category resolvedCategory = resolveCategory(candidate.getCategory());
+                    if (resolvedCategory != null) {
+                        existing.setCategory(resolvedCategory);
+                        existing.setCategorySource(CategorySource.CRAWLER);
+                        changed = true;
+                    }
                 }
             }
             // MANUAL-owned categories are never overwritten by the crawler
@@ -258,6 +271,29 @@ public class ArticleService {
      */
     public boolean existsByCanonicalUrl(String canonicalUrl) {
         return articleRepository.existsByCanonicalUrl(canonicalUrl);
+    }
+
+    public Optional<Article> findByCanonicalUrl(String canonicalUrl) {
+        return articleRepository.findByCanonicalUrl(canonicalUrl);
+    }
+
+    public List<Article> findArticlesMissingContent() {
+        return articleRepository.findArticlesMissingContent();
+    }
+
+    @Transactional
+    public boolean updateScrapedContent(Long articleId, String content) {
+        if (content == null || content.isBlank()) {
+            return false;
+        }
+        Article article = articleRepository.findById(articleId).orElse(null);
+        if (article == null) {
+            return false;
+        }
+        article.setContent(content);
+        article.setUpdatedAt(LocalDateTime.now());
+        articleRepository.save(article);
+        return true;
     }
 
     public void deleteArticle(Long id) {
@@ -355,14 +391,18 @@ public class ArticleService {
         }
         List<Category> allCategories = categoryRepository.findAll();
         List<Long> ids = new ArrayList<>();
+        Set<Long> visited = new HashSet<>();
         Queue<Long> queue = new ArrayDeque<>();
+        visited.add(rootCategoryId);
         ids.add(rootCategoryId);
         queue.add(rootCategoryId);
 
         while (!queue.isEmpty()) {
             Long currentId = queue.poll();
             for (Category c : allCategories) {
-                if (c.getParent() != null && Objects.equals(c.getParent().getId(), currentId)) {
+                if (c.getParent() != null
+                        && Objects.equals(c.getParent().getId(), currentId)
+                        && visited.add(c.getId())) {
                     ids.add(c.getId());
                     queue.add(c.getId());
                 }

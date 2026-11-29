@@ -34,4 +34,9 @@ public class CrawlController {
     public CrawlResult crawlSource(@PathVariable Long sourceId) {
         return rssCrawlerService.crawlSource(sourceId);
     }
+
+    @PostMapping("/backfill-content")
+    public RssCrawlerService.BackfillResult backfillMissingContent() {
+        return rssCrawlerService.backfillMissingContent();
+    }
 }
